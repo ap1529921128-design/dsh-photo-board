@@ -1,0 +1,38 @@
+{
+  "name": "dsh-photo-board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "视觉基因分析板：丢一张照片进去，出一张 16:9 的专业摄影分析板（AI 只出结构化 JSON，排版由本地 Canvas 精确绘制）。",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ],
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "*"
+  },
+  "keywords": [
+    "deepseek",
+    "dsh",
+    "dsh-plugin",
+    "photo",
+    "photo-analysis",
+    "prompt",
+    "canvas",
+    "photography"
+  ],
+  "license": "MIT"
+}
