@@ -58,6 +58,8 @@
 
 **模型通道怎么选**：优先用 DSH 的 `llm` 服务（跟着你 profile 里配的 provider 走，天然可移植）；`llm` 里没有支持图片的 provider 时退回 `baseURL` 直连。界面右上角会写明当前走的是哪条。
 
+**Gemini 直连通道（可选）**：本机装有 [gemini-api-cli](https://github.com/google-gemini/gemini-api-cli)（`gemini-api.exe` 在 `%LOCALAPPDATA%\Programs\gemini-api\`，可用环境变量 `GEMINI_EXE` 改路径）且 `gemini-api` 已 `configure --api-key` 时，模型下拉最前面会多出一组 Gemini 官方直连模型（如 `gemini-3.5-flash`），分析走 Google 官方 API，不经过 DSH 网关。需要代理环境时请自行设置系统代理；gemini 通道的可用性随地区/负载波动。
+
 ## 用法
 
 - 拖拽 / `Ctrl+V` 粘贴 / 点「按路径载入」（填本地绝对路径）
