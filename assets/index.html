@@ -133,6 +133,15 @@
           padding: 4px 9px; border-radius: 20px; }
   .chip b { color: var(--sage); font-weight: 600; }
 
+  .swatches { display: none; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  .swatches.on { display: flex; }
+  .swatch { display: flex; align-items: center; gap: 5px; font: 500 10.5px ui-monospace, Consolas, monospace;
+            color: var(--sub); border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.035);
+            padding: 3px 8px 3px 4px; border-radius: 14px; cursor: pointer; }
+  .swatch:hover { border-color: rgba(157,179,150,.55); }
+  .swatch i { width: 14px; height: 14px; border-radius: 4px; display: inline-block;
+              border: 1px solid rgba(255,255,255,0.18); }
+
   .err { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.7;
          background: rgba(201,115,107,0.10); border: 1px solid rgba(201,115,107,0.35); color: #E9C3BE; white-space: pre-wrap; }
   .err.on { display: block; }
@@ -217,6 +226,7 @@
             <canvas id="board"></canvas>
           </div>
           <div class="meta" id="meta" style="display:none"></div>
+          <div class="swatches" id="swatches"></div>
           <div class="saved" id="saved"></div>
           <div class="btnrow" id="actions" style="display:none;grid-template-columns:1fr 1fr 1fr 1fr">
             <button class="btn ghost" id="dl">下载 PNG</button>
@@ -243,15 +253,15 @@
     var b = document.getElementById('banner');
     if (b) {
       b.className = 'banner on';
-      b.innerHTML = '这个页面是<b>直接双击打开的（file://）</b>，浏览器不允许它访问 DSH 服务，所以点生成一定 failed to fetch。<br/>' +
-        '请从 <b>DSH 侧边栏的按钮</b>打开它，或用 DSH 的 Web 地址加 /photo-board/ 访问。';
+      b.innerHTML = '这个页面是<b>直接双击打开的（file://）</b>，浏览器不允许它访问本地服务，所以点生成一定 failed to fetch。<br/>' +
+        '请关掉本页，双击 photo-board 目录里的 <b>「启动.bat」</b>，用自动打开的那个窗口（http://127.0.0.1:7788）。';
     }
     var st = document.getElementById('statusText');
     if (st) st.textContent = '本地服务未连接';
     var dot = document.getElementById('dot');
     if (dot) dot.className = 'dot bad';
     var run = document.getElementById('run');
-    if (run) { run.disabled = true; run.textContent = '请从 DSH 里打开'; }
+    if (run) { run.disabled = true; run.textContent = '请先用 启动.bat 打开'; }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paint);
   else paint();

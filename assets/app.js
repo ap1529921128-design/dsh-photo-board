@@ -10,6 +10,7 @@ const el = {
   prog: $('prog'), stage: $('stage'), elapsed: $('elapsed'), err: $('err'),
   empty: $('empty'), canvasbox: $('canvasbox'), board: $('board'),
   meta: $('meta'), actions: $('actions'), dl: $('dl'), copy: $('copy'), savejson: $('savejson'),
+  swatches: $('swatches'),
   toast: $('toast'), banner: $('banner'), saved: $('saved'), openfolder: $('openfolder'),
 };
 
@@ -54,10 +55,10 @@ function clearErr() { el.err.classList.remove('on'); el.err.textContent = ''; }
 function friendly(e) {
   const msg = (e && e.message) || String(e);
   if (IS_FILE) {
-    return '这个页面是双击打开的（file://），浏览器不允许它访问 DSH 服务。请从 DSH 侧边栏的按钮打开，或直接用 DSH 的 Web 地址加 /photo-board/ 访问。';
+    return '这个页面是双击打开的（file://），浏览器不允许它访问本地服务。请关掉它，双击 photo-board 目录里的「启动.bat」，用自动打开的 http://127.0.0.1:7788 访问。';
   }
   if (/failed to fetch|networkerror|load failed|fetch failed|network request failed/i.test(msg)) {
-    return '连不上 DSH 的本地服务（请求根本没到）。DSH 可能已经退出或正在重启，重启后刷新本页即可。';
+    return '连不上本地服务（请求根本没到）。服务可能已经退出，或跑在另一个端口上。请重新双击「启动.bat」；页面已经开着的话刷新一下即可。';
   }
   return msg;
 }
@@ -74,32 +75,20 @@ async function health() {
     const r = await fetch('api/health', { cache: 'no-store' });
     const j = await r.json();
     state.offline = false;
-    state.health = j;
     hideBanner();
-    const llmOk = !!(j.llm && j.llm.ready);
-    const httpOk = !!(j.http && j.http.base && j.http.ok);
-    if (llmOk) {
+    if (j.gateway === 'ok') {
       el.dot.className = 'dot ok';
-      el.statusText.textContent = '模型通道已连接 · DSH provider';
-    } else if (httpOk) {
-      el.dot.className = 'dot ok';
-      el.statusText.textContent = '模型通道已连接 · 直连';
+      el.statusText.textContent = '模型网关已连接';
     } else {
       el.dot.className = 'dot bad';
-      el.statusText.textContent = '没有可用的视觉模型';
-      showBanner(
-        'DSH 里还没有能看图片的模型通道：llm 服务没有支持图片的 provider' +
-          (j.http && j.http.base
-            ? '，直连端点 <b>' + j.http.base + '</b> 也没通'
-            : '，也没有配 baseURL') +
-          '。在插件设置里填 baseURL（例如 <b>http://127.0.0.1:3425/v1</b>），或给 DSH 配一个支持图片的 provider，然后刷新本页。',
-      );
+      el.statusText.textContent = '模型网关不可用 · ' + j.gateway;
+      showBanner(`本地服务在，但模型网关 <b>${j.gateway}</b> 没通（${j.base}）。网关起来后刷新本页即可。`);
     }
   } catch {
     state.offline = true;
     el.dot.className = 'dot bad';
     el.statusText.textContent = '本地服务未响应';
-    showBanner('连不上 DSH 的本地服务，所以点生成一定失败。<b>重启 DSH 后再刷新本页。</b>');
+    showBanner('连不上本地服务，所以点生成一定失败。<b>请重新双击 photo-board 目录里的「启动.bat」</b>，再刷新本页（或直接用新弹出来的那个窗口）。');
   }
 }
 
@@ -110,6 +99,9 @@ async function loadModels() {
     const list = j.models || [];
     const pref = ['auto/deepseek-v4.1-flash', 'auto/qwen3.8-flash', 'auto/kimi-k3.1-pro', 'auto/glm-5.3', 'auto/gpt-5.5'];
     list.sort((a, b) => {
+      const ga = a.id.startsWith('gemini/') ? -1 : 0; // gemini 组永远排最前（专业视觉模型）
+      const gb = b.id.startsWith('gemini/') ? -1 : 0;
+      if (ga !== gb) return ga - gb;
       const ia = pref.indexOf(a.id), ib = pref.indexOf(b.id);
       if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
       return a.id.startsWith('auto/') === b.id.startsWith('auto/') ? a.id.localeCompare(b.id) : a.id.startsWith('auto/') ? -1 : 1;
@@ -118,18 +110,21 @@ async function loadModels() {
     for (const m of list) {
       const o = document.createElement('option');
       o.value = m.id;
-      o.textContent = m.id;
-      o.title = m.label && m.label !== m.id ? m.label : m.id;
-      o.dataset.source = m.source || '';
+      o.textContent = m.label || m.id;
+      o.title = m.label || m.id;
       if (m.id === j.default) o.selected = true;
       el.model.appendChild(o);
     }
     if (!list.length) {
       const o = document.createElement('option');
-      o.value = '';
-      o.textContent = '（没有可用的视觉模型）';
+      o.value = j.default; o.textContent = j.default;
       el.model.appendChild(o);
-      if (j.error) showErr(j.error);
+    }
+    if (j.error) {
+      // 服务在，但网关没起来：也要说清楚，别让用户以为是"模型都不行"
+      const o = document.createElement('option');
+      o.value = j.default; o.textContent = `${j.default}（网关未就绪）`;
+      el.model.appendChild(o);
     }
   } catch {
     state.offline = true;
@@ -167,6 +162,9 @@ async function acceptImage(dataUrl, name) {
   state.dataUrl = small;
   state.name = name || 'clipboard.jpg';
   state.analysis = null;
+
+  // 清掉上一张的色板预览
+  if (el.swatches) { el.swatches.classList.remove('on'); el.swatches.innerHTML = ''; }
 
   el.shot.src = small;
   el.fileName.textContent = `${state.name}`;
@@ -241,27 +239,34 @@ async function generate() {
     const r = await fetch('api/analyze', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        image: state.dataUrl,
-        model: el.model.value,
-        source: el.model.selectedOptions[0]?.dataset.source || '',
-      }),
+      body: JSON.stringify({ image: state.dataUrl, model: el.model.value }),
     });
     const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
 
-    state.analysis = j.analysis;
     el.stage.textContent = '排版分析板…';
 
     // 让浏览器有机会刷新 UI
     await new Promise((res) => setTimeout(res, 30));
     const stamp = new Date().toLocaleString('zh-CN', { hour12: false });
-    renderBoard(el.board, {
+    const rendered = renderBoard(el.board, {
       data: j.analysis,
       image: state.image,
       scale: 2,
       meta: `${j.model || el.model.value}  ·  ${stamp}`,
     });
+
+    // 把本地采样的六色板并进分析数据（模型看不见色板，色板是本地像素算的），
+    // 导出 JSON / 自动落盘 / 下载的 JSON 里都带着它
+    state.analysis = {
+      ...j.analysis,
+      palette: (rendered.palette || []).map((p) => ({
+        hex: p.hex, name: p.name, use: p.use,
+        weight: Math.round((p.weight || 0) * 1000) / 1000,
+      })),
+      paletteNote: j.analysis.paletteNote || '',
+      meta: { model: j.model || el.model.value, image: state.name || '', generatedAt: new Date().toISOString(), size: '3200x1800' },
+    };
 
     el.empty.style.display = 'none';
     el.canvasbox.style.display = 'block';
@@ -276,6 +281,17 @@ async function generate() {
       ['耗时', `${(j.ms / 1000).toFixed(1)}s`],
       ['尺寸', '3200 × 1800'],
     ].map(([k, v]) => `<span class="chip">${k} <b>${v}</b></span>`).join('');
+
+    // 色板预览行：点一下复制 HEX
+    if (el.swatches) {
+      const pal = (state.analysis && state.analysis.palette) || [];
+      if (pal.length) {
+        el.swatches.classList.add('on');
+        el.swatches.innerHTML = pal.map((p) =>
+          `<span class="swatch" data-hex="${p.hex}" title="${esc(p.use)}（点击复制）"><i style="background:${p.hex}"></i>${p.hex}</span>`
+        ).join('');
+      } else { el.swatches.classList.remove('on'); el.swatches.innerHTML = ''; }
+    }
 
     toast('分析板已生成');
     saveAuto();
@@ -358,8 +374,23 @@ el.savejson.addEventListener('click', () => {
   a.download = `分析数据-${Date.now()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast('已导出 JSON');
+  toast('已导出 JSON（含六色板）');
 });
+
+/* 色板预览：点击复制 HEX */
+if (el.swatches) {
+  el.swatches.addEventListener('click', async (e) => {
+    const t = e.target.closest('.swatch');
+    if (!t) return;
+    const hex = t.dataset.hex;
+    try {
+      await navigator.clipboard.writeText(hex);
+      toast(`已复制 ${hex}`);
+    } catch {
+      toast(hex);
+    }
+  });
+}
 
 /* ───────── 交互绑定 ───────── */
 
@@ -424,7 +455,7 @@ document.addEventListener('paste', (e) => {
 
 (async function boot() {
   if (IS_FILE) {
-    showBanner('这个页面是<b>直接双击打开的（file://）</b>，浏览器不允许它访问 DSH 服务，所以点生成一定 failed to fetch。<br/>请从 <b>DSH 侧边栏的按钮</b>打开它，或用 DSH 的 Web 地址加 /photo-board/ 访问。');
+    showBanner('这个页面是<b>直接双击打开的（file://）</b>，浏览器不允许它访问本地服务，所以点生成一定 failed to fetch。<br/>请关掉本页，双击 photo-board 目录里的 <b>「启动.bat」</b>，用自动打开的那个窗口（http://127.0.0.1:7788）。');
   }
   health();
   loadModels();

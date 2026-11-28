@@ -73,13 +73,13 @@ function wrap(ctx, text, maxW, maxLines = 99) {
     if (ch === '\n') { lines.push(cur); cur = ''; continue; }
     const test = cur + ch;
     if (measure(ctx, test) > maxW && cur) {
-      // 英文尽量按词断
+      // 英文按词断：最后一个 token 是正在构造的字母数字词 → 整词挪到下一行，不拦腰切断
       if (!CJK.test(ch) && /[A-Za-z0-9]/.test(ch)) {
         const sp = cur.lastIndexOf(' ');
-        const isLatinWord = /[A-Za-z]{2,}$/.test(cur);
-        if (isLatinWord && sp > cur.length * 0.5) {
+        const lastTok = cur.slice(sp + 1);
+        if (/^[A-Za-z0-9]+$/.test(lastTok) && sp > 0) {
           lines.push(cur.slice(0, sp));
-          cur = cur.slice(sp + 1) + ch;
+          cur = lastTok + ch;
           if (lines.length >= maxLines) break;
           continue;
         }

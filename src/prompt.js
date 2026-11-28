@@ -43,8 +43,8 @@ export const SYSTEM_PROMPT = `你是「UNIVERSAL PHOTO VISUAL ANALYSIS SYSTEM V2
     { "label": "光源方向", "desc": "≤20字" }
   ],
   "paletteNote": "整体色彩倾向，≤26字，说清色彩关系而不是罗列颜色名",
-  "promptZh": "中文反推提示词，80–140字，一段连贯的文字，优先描述主体、外观、动作、主体关系、环境、空间布局、构图、机位、光影、色彩、材质、摄影质感与情绪",
-  "promptEn": "English reverse prompt, 60-100 words, one paragraph, faithful to the reference photo, suitable for an image generation model"
+  "promptZh": "中文反推提示词，90–130字，必须是一段连贯的文字，写法固定：前 25 字内必须出现构图与机位描述（如 中心构图、正面平视半身、三分法、俯视全景、斜向透视、特写），然后依次描述主体与外观、环境与空间、光线方向与软硬、色彩倾向、画面质感与情绪，末尾点明画面用途（如 人像立绘参考 / 室内效果图参考）",
+  "promptEn": "English reverse prompt, 55-85 words, one paragraph. MUST begin with composition and camera framing (e.g. centered portrait, waist-up frontal eye-level shot, rule-of-thirds wide shot, top-down view, diagonal perspective close-up), then subject appearance, environment, lighting direction and quality, color palette, texture and mood. Faithful to the reference photo, suitable for an image generation model"
 }
 
 【数量要求】
@@ -55,6 +55,6 @@ export const SYSTEM_PROMPT = `你是「UNIVERSAL PHOTO VISUAL ANALYSIS SYSTEM V2
 
 【细节矩形说明】details 的 x,y 是裁剪框左上角，w,h 是宽高，都是相对整张照片的比例。单框建议 w 在 0.18–0.45 之间，h 在 0.14–0.4 之间，保证框在原图范围内（x+w ≤ 1，y+h ≤ 1）。
 
-【提示词规则】promptZh 与 promptEn 视觉目标必须一致。忠实复刻这张照片的可观察视觉效果，不要添加原图不存在的重要人物、道具、场景元素或剧情，也不要用大量抽象审美词汇替代具体可见内容。`;
+【提示词规则】promptZh 与 promptEn 视觉目标必须一致，且第一句必须是构图+机位（画面如何取景、主体占多大、什么视角），这是硬要求，缺构图句视为不合格。忠实复刻这张照片的可观察视觉效果，不要添加原图不存在的重要人物、道具、场景元素或剧情，也不要用大量抽象审美词汇替代具体可见内容。promptZh 严禁超过 150 字（超长的提示词对生图模型没有额外收益），promptEn 严禁超过 95 词。`;
 
 export const USER_HINT = '分析这张照片，按结构输出 JSON。';

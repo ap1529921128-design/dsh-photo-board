@@ -139,6 +139,33 @@ function normalize(d) {
     promptZh: str(o.promptZh),
     promptEn: str(o.promptEn),
   };
+  // 反推提示词兜底：强制带构图开头（模型偶尔忘写构图词）、压长度
+  const zh = out.promptZh;
+  if (zh) {
+    const COMPO = /(中心构图|三分法|对称构图|对角线|引导线|消失点|框架式|负空间|曲线构图|中心轴线|对称结构|斜向透视|正面平视|平视|俯视|仰视|微俯视|特写|半身|全身|全景|中景|近景|构图|机位|取景|透视|视角)/;
+    if (!COMPO.test(zh)) out.promptZh = `画面采用${out.composition.method || '中心构图'}，${zh}`;
+    if (zh.length > 150) {
+      const cut = out.promptZh.slice(0, 150);
+      const dot = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('，'), cut.lastIndexOf('；'));
+      out.promptZh = dot > 60 ? cut.slice(0, dot + 1) : cut;
+    }
+  }
+  const en = out.promptEn;
+  if (en) {
+    const COMPO_EN = /(composition|centered|centre|rule of thirds|symmetrical|symmetry|diagonal|leading line|vanishing|framed|negative space|curved|waist-up|full-body|full body|close-up|closeup|close up|portrait|wide shot|top-down|topdown|aerial|eye-level|eye level|low angle|high angle|overhead|perspective|frontal|three-quarter|profile view|bird|fisheye|panorama|landscape orientation|portrait orientation)/i;
+    if (!COMPO_EN.test(en)) {
+      const m = (out.composition.method || 'centered composition');
+      const enMap = { '三分法': 'rule-of-thirds', '中心轴线': 'centered', '对称结构': 'symmetrical', '对角线': 'diagonal', '引导线': 'leading-line', '消失点': 'one-point-perspective', '框架式': 'framed', '曲线': 'curved', '负空间': 'negative-space' };
+      out.promptEn = `${enMap[m] || 'centered composition'} composition, ` + en;
+    }
+    const words = en.split(/\s+/).length;
+    if (words > 95) {
+      const parts = en.split(/(?<=[,.])\s+/);
+      let acc = '';
+      for (const p of parts) { if ((acc + ' ' + p).split(/\s+/).length > 95) break; acc = acc ? acc + ' ' + p : p; }
+      out.promptEn = acc || en;
+    }
+  }
   if (!out.composition.notes.length) out.composition.notes = [str(o.composition?.note)];
   if (!out.composition.camera.length) out.composition.camera = [str(o.composition?.cameraNote)];
   return out;
