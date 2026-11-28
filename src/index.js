@@ -12,12 +12,13 @@
  *     没有可用 provider 时退回「显式 baseURL 直连 OpenAI 兼容端点」。
  *   - 所有异常只吞不抛：这条路由挂了不该影响 DSH 主循环。
  */
-import { promises as fs } from 'node:fs';
+import { promises as fs, createReadStream } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import z from '@deepseek-ai/schemastery';
 import { SYSTEM_PROMPT, USER_HINT } from './prompt.js';
+import { SYSTEM_PROMPT_VIDEO, USER_HINT_VIDEO } from './prompt-video.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -54,6 +55,11 @@ const MIME = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska',
 };
 
 /* ───────── 文件名与清洗 ───────── */
@@ -171,6 +177,91 @@ function normalize(d) {
   return out;
 }
 
+/* ───────── 视频版：把模型输出夹紧成渲染器能吃的结构 ───────── */
+
+const clampN = (v, d) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+/**
+ * 视频版的清洗要点：segments 的 t / len 一律用浏览器实测值。
+ * 模型只看接触表，它写的时间码一律不信 —— 这是这块板「测得准」的全部来源。
+ */
+function normalizeVideo(d, segs) {
+  const o = d && typeof d === 'object' ? d : {};
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const ms = arr(o.segments);
+  const segments = segs.map((s, i) => {
+    const m = ms[i] || {};
+    return {
+      t: Number(s.t),
+      len: Number(s.len),
+      title: str(m.title, `镜 ${i + 1}`).slice(0, 22),
+      subject: str(m.subject).slice(0, 24),
+      action: str(m.action).slice(0, 24),
+      camera: str(m.camera).slice(0, 30),
+      transition: str(m.transition).slice(0, 8),
+    };
+  });
+  const radarSrc = o.radar && typeof o.radar === 'object' ? o.radar : {};
+  const radar = {};
+  for (const k of ['画面空间', '音频胶合', '构图强度', '曲线流畅', 'MG密度', '质感精修']) {
+    radar[k] = Math.round(clampN(radarSrc[k], 0));
+  }
+  const sp = o.mangaSourceProfile && typeof o.mangaSourceProfile === 'object' ? o.mangaSourceProfile : {};
+  const stp = o.styleProfile && typeof o.styleProfile === 'object' ? o.styleProfile : {};
+  const pr = o.prompts && typeof o.prompts === 'object' ? o.prompts : {};
+  return {
+    title: str(o.title, '视频视听基因拆解').slice(0, 40),
+    subtitle: str(o.subtitle).slice(0, 60),
+    genreRoute: str(o.genreRoute).slice(0, 90),
+    sourceNote: str(o.sourceNote).slice(0, 100),
+    mangaSourceProfile: {
+      workTitle: str(sp.workTitle).slice(0, 40),
+      authorAndSerial: str(sp.authorAndSerial).slice(0, 60),
+      rawColorFormat: str(sp.rawColorFormat).slice(0, 70),
+      rawLineAndTone: str(sp.rawLineAndTone).slice(0, 70),
+      madAdaptationGap: str(sp.madAdaptationGap).slice(0, 110),
+    },
+    styleProfile: {
+      genreRoute: str(stp.genreRoute || o.genreRoute).slice(0, 90),
+      suitableThemes: arr(stp.suitableThemes).map((x) => str(x).slice(0, 24)).filter(Boolean).slice(0, 3),
+      colorPolarityRule: str(stp.colorPolarityRule).slice(0, 90),
+      mangaRetouchLaw: str(stp.mangaRetouchLaw).slice(0, 90),
+      antiPptMechanism: str(stp.antiPptMechanism).slice(0, 90),
+    },
+    stillDesignLaw: arr(o.stillDesignLaw).map((x) => str(x).slice(0, 70)).filter(Boolean).slice(0, 3),
+    motionCouplingLaw: arr(o.motionCouplingLaw).map((x) => str(x).slice(0, 70)).filter(Boolean).slice(0, 3),
+    segments,
+    techniqueCapsules: arr(o.techniqueCapsules)
+      .map((c) => ({ label: str(c?.label).slice(0, 12), desc: str(c?.desc).slice(0, 44) }))
+      .filter((c) => c.label)
+      .slice(0, 6),
+    radar,
+    prompts: {
+      image: str(pr.image).slice(0, 240),
+      video: str(pr.video).slice(0, 220),
+      recipe: str(pr.recipe).slice(0, 200),
+    },
+  };
+}
+
+/** 把实测元信息编成给模型看的一段文字（模型必须照抄 t/len） */
+function buildVideoMeta(vm, segs) {
+  const f = (n) => Number(n).toFixed(2);
+  const lines = [
+    '【实测元信息 · 必须照抄，不许改】',
+    `总时长 ${f(vm.duration)} 秒 ｜ 画面 ${vm.w}×${vm.h} ｜ 实测剪辑点 ${vm.cuts} 处 ｜ 分镜 ${segs.length} 段 ｜ 平均镜长 ${f(vm.avgLen)} 秒 ｜ BPM ${vm.bpm || '未测出'}`,
+    '',
+    '【分镜区间 · segments 必须逐条对应，t 与 len 一字不改】',
+    ...segs.map((s, i) => `#${i + 1}  t=${f(s.t)}  len=${f(s.len)}`),
+    '',
+    '接触表每格左上角是该段起点时间码，顺序与上表一致。',
+  ];
+  return lines.join('\n');
+}
+
 function parseModelJson(content) {
   const clean = stripFence(content);
   try {
@@ -263,7 +354,7 @@ export function apply(ctx, config) {
     return null;
   }
 
-  async function analyzeViaLlm({ dataUrl, modelId }) {
+  async function analyzeViaLlm({ dataUrl, modelId, system = SYSTEM_PROMPT, hint = USER_HINT, norm = normalize }) {
     const llm = getLlm();
     const attachments = getAttachments();
     if (!llm) throw new Error('宿主没有 llm 服务');
@@ -293,7 +384,7 @@ export function apply(ctx, config) {
       const stream = llm.stream({
         provider: route.provider,
         model: route.model,
-        system: SYSTEM_PROMPT,
+        system,
         temperature: 0.35,
         maxTokens: cfg.maxTokens,
         signal: ac.signal,
@@ -301,7 +392,7 @@ export function apply(ctx, config) {
           {
             role: 'user',
             content: [
-              { type: 'text', text: USER_HINT },
+              { type: 'text', text: hint },
               { type: 'image', attachment: ref },
             ],
           },
@@ -327,14 +418,14 @@ export function apply(ctx, config) {
     if (!text.trim()) throw new Error('模型没有返回内容');
     const { parsed, raw } = parseModelJson(text);
     return {
-      analysis: normalize(parsed),
+      analysis: norm(parsed),
       ms: Date.now() - t0,
       raw,
       model: `${route.provider}/${route.model}`,
     };
   }
 
-  async function analyzeViaHttp({ dataUrl, modelId }) {
+  async function analyzeViaHttp({ dataUrl, modelId, system = SYSTEM_PROMPT, hint = USER_HINT, norm = normalize }) {
     const base = String(cfg.baseURL || '').replace(/\/+$/, '');
     if (!base) throw new Error('没有可用的模型通道：llm 服务里没有视觉模型，也没配 baseURL');
     const model = modelId || cfg.httpModel;
@@ -355,11 +446,11 @@ export function apply(ctx, config) {
           temperature: 0.35,
           max_tokens: cfg.maxTokens,
           messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'system', content: system },
             {
               role: 'user',
               content: [
-                { type: 'text', text: USER_HINT },
+                { type: 'text', text: hint },
                 { type: 'image_url', image_url: { url: dataUrl } },
               ],
             },
@@ -381,7 +472,7 @@ export function apply(ctx, config) {
     const content = j.choices?.[0]?.message?.content;
     if (!content) throw new Error(`模型没有返回内容（finish_reason=${j.choices?.[0]?.finish_reason}）`);
     const { parsed, raw } = parseModelJson(content);
-    return { analysis: normalize(parsed), ms: Date.now() - t0, raw, model: j.model || model };
+    return { analysis: norm(parsed), ms: Date.now() - t0, raw, model: j.model || model };
   }
 
   async function listModels() {
@@ -495,6 +586,33 @@ export function apply(ctx, config) {
       }
     }
 
+    if (rest === 'analyze-video' && method === 'POST') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const dataUrl = String(body.sheet || '');
+      if (!dataUrl.startsWith('data:image/')) return json(res, 400, { error: '缺少接触表图片' });
+      const vm = body.meta || {};
+      const segs = Array.isArray(body.segs) ? body.segs.filter((s) => Number(s?.len) > 0) : [];
+      if (!segs.length) return json(res, 400, { error: '缺少分镜区间（segs）' });
+      const wanted = String(body.model || '').trim();
+      const source = String(body.source || '').trim();
+      // 传给模型的上下文＝视频版 system + hint，后面追加「实测元信息 + 分镜表」
+      const hint = `${USER_HINT_VIDEO}\n\n${buildVideoMeta(vm, segs)}`;
+      const norm = (parsed) => normalizeVideo(parsed, segs);
+      const opts = { dataUrl, modelId: wanted, system: SYSTEM_PROMPT_VIDEO, hint, norm };
+      try {
+        const out =
+          source === 'http'
+            ? await analyzeViaHttp(opts)
+            : await analyzeViaLlm(opts).catch(async (e) => {
+                if (!cfg.baseURL || source === 'llm') throw e;
+                return analyzeViaHttp({ ...opts, modelId: '' });
+              });
+        return json(res, 200, out);
+      } catch (e) {
+        return json(res, 502, { error: e.message, model: wanted || null });
+      }
+    }
+
     if (rest === 'save' && method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
       const b64 = String(body.png || '').replace(/^data:image\/png;base64,/, '');
@@ -530,12 +648,70 @@ export function apply(ctx, config) {
       const abs = path.resolve(p);
       const buf = await fs.readFile(abs);
       const mime = MIME[path.extname(abs).toLowerCase()];
-      if (!mime || !mime.startsWith('image/')) return json(res, 400, { error: '不是图片文件' });
-      if (buf.length > 30 * 1024 * 1024) return json(res, 400, { error: '图片过大（>30MB）' });
-      return json(res, 200, { dataUrl: `data:${mime};base64,${buf.toString('base64')}`, name: path.basename(abs) });
+      const isImage = !!mime && mime.startsWith('image/');
+      const isVideo = !!mime && mime.startsWith('video/');
+      if (!isImage && !isVideo) return json(res, 400, { error: '不是图片或视频文件' });
+      if (buf.length > 30 * 1024 * 1024) {
+        return json(res, 400, { error: `${isVideo ? '视频' : '图片'}过大（>30MB）` });
+      }
+      return json(res, 200, {
+        dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+        name: path.basename(abs),
+        kind: isVideo ? 'video' : 'image',
+        bytes: buf.length,
+      });
     }
 
     return json(res, 404, { error: 'no such endpoint' });
+  }
+
+  /**
+   * 视频文件走流式 + Range（206）：<video> 拖进度条、seek 抽帧全靠它。
+   * 静态服务是先读进内存再出，几十 MB 的片子那样做会很难看。
+   */
+  async function serveMedia(req, res, url) {
+    if (!isLoopback(req)) return json(res, 403, { error: '只允许本机调用' });
+    const raw = String(url.searchParams.get('path') || '').trim();
+    if (!raw) return json(res, 400, { error: '缺少 path' });
+    const abs = path.resolve(raw);
+    let st;
+    try {
+      st = await fs.stat(abs);
+    } catch {
+      return json(res, 404, { error: `找不到文件：${raw}` });
+    }
+    if (!st.isFile()) return json(res, 404, { error: `不是文件：${raw}` });
+    const ext = path.extname(abs).toLowerCase();
+    const mime = MIME[ext];
+    if (!mime || !mime.startsWith('video/')) return json(res, 400, { error: `不是视频文件：${ext}` });
+    const total = st.size;
+    const m = /bytes=(\d*)-(\d*)/.exec(String(req.headers.range || ''));
+    if (m) {
+      let start = m[1] ? parseInt(m[1], 10) : 0;
+      let end = m[2] ? parseInt(m[2], 10) : total - 1;
+      if (!Number.isFinite(start) || start < 0) start = 0;
+      if (!Number.isFinite(end) || end >= total) end = total - 1;
+      if (start > end) return json(res, 416, { error: 'range 不合法' });
+      res.writeHead(206, {
+        'content-type': mime,
+        'content-range': `bytes ${start}-${end}/${total}`,
+        'accept-ranges': 'bytes',
+        'content-length': end - start + 1,
+        'cache-control': 'no-cache',
+      });
+      const stream = createReadStream(abs, { start, end });
+      stream.on('error', () => res.destroy());
+      return stream.pipe(res);
+    }
+    res.writeHead(200, {
+      'content-type': mime,
+      'content-length': total,
+      'accept-ranges': 'bytes',
+      'cache-control': 'no-cache',
+    });
+    const stream = createReadStream(abs);
+    stream.on('error', () => res.destroy());
+    return stream.pipe(res);
   }
 
   async function serveStatic(rel, res) {
@@ -580,6 +756,11 @@ export function apply(ctx, config) {
       }
       if (rest.startsWith('/api/')) {
         await api(rest.slice(5), req, res, url);
+        return;
+      }
+      // 视频流（/media/?path=）—— 必须排在通用静态之前
+      if (rest === '/media/' || rest === '/media' || rest.startsWith('/media/?')) {
+        await serveMedia(req, res, url);
         return;
       }
       await serveStatic(rest, res);
